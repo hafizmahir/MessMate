@@ -1,0 +1,837 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives & Helpers
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isInitialAdminBootstrap() {
+      return isVerified() &&
+        !exists(/databases/$(database)/documents/appConfig/adminAuth) &&
+        request.auth.token.email == 'hafizurrahmanhafiz145@gmail.com';
+    }
+
+    function isAdminConfigMatch() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/appConfig/adminAuth) &&
+        get(/databases/$(database)/documents/appConfig/adminAuth).data.activeAdminUid == request.auth.uid &&
+        get(/databases/$(database)/documents/appConfig/adminAuth).data.activeAdminEmail == request.auth.token.email;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        isInitialAdminBootstrap() ||
+        isAdminConfigMatch() ||
+        (
+          !exists(/databases/$(database)/documents/appConfig/adminAuth) &&
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        )
+      );
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidMonthStr(m) {
+      return m is string && m.size() == 7 && m.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    // Mess RBAC Helpers
+    function isMessMember(messId) {
+      return isVerified() && exists(/databases/$(database)/documents/messes/$(messId)/access/$(request.auth.uid));
+    }
+
+    function messRole(messId) {
+      return get(/databases/$(database)/documents/messes/$(messId)/access/$(request.auth.uid)).data.role;
+    }
+
+    function isMessManager(messId) {
+      return isMessMember(messId) && (messRole(messId) in ['admin', 'manager']);
+    }
+
+    function isMessAdmin(messId) {
+      return isMessMember(messId) && messRole(messId) == 'admin';
+    }
+
+    function isMonthLocked(messId, month) {
+      return exists(/databases/$(database)/documents/messes/$(messId)/monthClosures/$(month)) &&
+        get(/databases/$(database)/documents/messes/$(messId)/monthClosures/$(month)).data.isLocked == true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'setupComplete', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'accountStatus', 'messId', 'memberId', 'photoUrl', 'language', 'setupComplete', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['admin', 'manager', 'member'] &&
+        (!('accountStatus' in data) || (data.accountStatus in ['active', 'inactive', 'suspended'])) &&
+        (!('messId' in data) || (data.messId is string && data.messId.size() <= 128)) &&
+        (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 128)) &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 24000)) &&
+        (!('language' in data) || (data.language in ['en', 'bn'])) &&
+        data.setupComplete is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminAuthConfig(data) {
+      return data.keys().hasAll(['activeAdminEmail', 'activeAdminUid', 'updatedAt']) &&
+        data.keys().hasOnly(['activeAdminEmail', 'activeAdminUid', 'updatedAt']) &&
+        data.activeAdminEmail is string && data.activeAdminEmail.size() >= 3 && data.activeAdminEmail.size() <= 160 &&
+        isValidId(data.activeAdminUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDefaultMessConfig(data) {
+      return data.keys().hasAll(['messId', 'messName', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'messName', 'messCode', 'updatedAt']) &&
+        isValidId(data.messId) &&
+        data.messName is string && data.messName.size() >= 2 && data.messName.size() <= 100 &&
+        (!('messCode' in data) || (data.messCode is string && data.messCode.size() <= 24)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'address', 'emergencyContact', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+        (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 120)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessWorkspace(data) {
+      return data.keys().hasAll(['name', 'currency', 'expenseAllocationRule', 'defaultFixedCharge', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'address', 'messCode', 'currency', 'expenseAllocationRule', 'defaultFixedCharge', 'openingCashBalance', 'ownerUid', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+        (!('messCode' in data) || (data.messCode is string && data.messCode.size() <= 24)) &&
+        data.currency in ['BDT', 'USD', 'INR'] &&
+        data.expenseAllocationRule in ['equal', 'by_meal_count'] &&
+        data.defaultFixedCharge is number && data.defaultFixedCharge >= 0 && data.defaultFixedCharge <= 1000000 &&
+        (!('openingCashBalance' in data) || (data.openingCashBalance is number && data.openingCashBalance >= -10000000 && data.openingCashBalance <= 10000000)) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessAccess(data, messId) {
+      return data.keys().hasAll(['uid', 'messId', 'role', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'messId', 'role', 'memberId', 'displayName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.messId == messId &&
+        data.role in ['admin', 'manager', 'member'] &&
+        (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 128)) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessMember(data, messId) {
+      return data.keys().hasAll(['messId', 'memberCode', 'fullName', 'status', 'role', 'joiningDate', 'monthlyFixedCharge', 'previousBalance', 'otherIndividualCharges', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'memberCode', 'fullName', 'status', 'role', 'linkedUid', 'joiningDate', 'leavingDate', 'monthlyFixedCharge', 'previousBalance', 'otherIndividualCharges', 'photoUrl', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        data.memberCode is string && data.memberCode.size() >= 2 && data.memberCode.size() <= 24 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+        data.status in ['active', 'inactive'] &&
+        data.role in ['admin', 'manager', 'member'] &&
+        (!('linkedUid' in data) || (data.linkedUid is string && data.linkedUid.size() <= 128)) &&
+        isValidDateStr(data.joiningDate) &&
+        (!('leavingDate' in data) || isValidDateStr(data.leavingDate)) &&
+        data.monthlyFixedCharge is number && data.monthlyFixedCharge >= 0 && data.monthlyFixedCharge <= 1000000 &&
+        data.previousBalance is number && data.previousBalance >= -1000000 && data.previousBalance <= 1000000 &&
+        data.otherIndividualCharges is number && data.otherIndividualCharges >= 0 && data.otherIndividualCharges <= 1000000 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 24000)) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberPrivateContact(data, messId, memberId) {
+      return data.keys().hasAll(['messId', 'memberId', 'phone', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'memberId', 'email', 'phone', 'address', 'emergencyContact', 'updatedAt']) &&
+        data.messId == messId &&
+        data.memberId == memberId &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        data.phone is string && data.phone.size() <= 32 &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+        (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 120)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMealEntry(data, messId) {
+      return data.keys().hasAll(['messId', 'date', 'month', 'memberId', 'memberName', 'breakfast', 'lunch', 'dinner', 'guest', 'totalMeals', 'isLocked', 'enteredByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'date', 'month', 'memberId', 'memberName', 'breakfast', 'lunch', 'dinner', 'guest', 'totalMeals', 'isLocked', 'notes', 'enteredByUid', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidDateStr(data.date) &&
+        isValidMonthStr(data.month) &&
+        isValidId(data.memberId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80 &&
+        data.breakfast is number && data.breakfast >= 0 && data.breakfast <= 20 &&
+        data.lunch is number && data.lunch >= 0 && data.lunch <= 20 &&
+        data.dinner is number && data.dinner >= 0 && data.dinner <= 20 &&
+        data.guest is number && data.guest >= 0 && data.guest <= 50 &&
+        data.totalMeals is number && data.totalMeals >= 0 && data.totalMeals <= 110 &&
+        data.isLocked is bool &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 240)) &&
+        isValidId(data.enteredByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMarketPurchase(data, messId) {
+      return data.keys().hasAll(['messId', 'date', 'month', 'productName', 'category', 'quantity', 'unit', 'unitPrice', 'totalPrice', 'purchasedByMemberId', 'purchasedByName', 'paymentMethod', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'date', 'month', 'productName', 'category', 'quantity', 'unit', 'unitPrice', 'totalPrice', 'purchasedByMemberId', 'purchasedByName', 'paymentMethod', 'receiptRef', 'notes', 'status', 'approvedByUid', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidDateStr(data.date) &&
+        isValidMonthStr(data.month) &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+        data.category in ['Rice', 'Vegetables', 'Fish', 'Meat', 'Eggs', 'Oil', 'Spices', 'Grocery', 'Fruits', 'Other'] &&
+        data.quantity is number && data.quantity > 0 && data.quantity <= 100000 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+        data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000 &&
+        data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 10000000 &&
+        isValidId(data.purchasedByMemberId) &&
+        data.purchasedByName is string && data.purchasedByName.size() >= 1 && data.purchasedByName.size() <= 80 &&
+        data.paymentMethod in ['Cash', 'bKash', 'Nagad', 'Bank Transfer', 'Mess Fund', 'Other'] &&
+        (!('receiptRef' in data) || (data.receiptRef is string && data.receiptRef.size() <= 300)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        (!('status' in data) || (data.status in ['pending', 'approved', 'rejected'])) &&
+        (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128)) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDepositRecord(data, messId) {
+      return data.keys().hasAll(['messId', 'date', 'month', 'memberId', 'memberName', 'amount', 'paymentMethod', 'receivedBy', 'receiptNumber', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'date', 'month', 'memberId', 'memberName', 'amount', 'paymentMethod', 'transactionRef', 'receivedBy', 'receiptNumber', 'notes', 'status', 'approvedByUid', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidDateStr(data.date) &&
+        isValidMonthStr(data.month) &&
+        isValidId(data.memberId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80 &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        data.paymentMethod in ['Cash', 'bKash', 'Nagad', 'Bank Transfer', 'Other'] &&
+        (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 80)) &&
+        data.receivedBy is string && data.receivedBy.size() >= 1 && data.receivedBy.size() <= 80 &&
+        data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 40 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        (!('status' in data) || (data.status in ['pending', 'approved', 'rejected'])) &&
+        (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128)) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSharedExpense(data, messId) {
+      return data.keys().hasAll(['messId', 'date', 'month', 'category', 'amount', 'paidByMemberId', 'paidByName', 'description', 'approvalStatus', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'date', 'month', 'category', 'amount', 'paidByMemberId', 'paidByName', 'description', 'receiptRef', 'paymentMethod', 'allocationType', 'sharedRuleOverride', 'targetMemberId', 'customAllocations', 'approvalStatus', 'approvedByUid', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidDateStr(data.date) &&
+        isValidMonthStr(data.month) &&
+        data.category in ['Electricity', 'Gas', 'Water', 'Internet', 'Rent', 'Cleaning', 'Maintenance', 'Household Items', 'Staff Payments', 'Other'] &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        isValidId(data.paidByMemberId) &&
+        data.paidByName is string && data.paidByName.size() >= 1 && data.paidByName.size() <= 80 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+        (!('receiptRef' in data) || (data.receiptRef is string && data.receiptRef.size() <= 300)) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40)) &&
+        (!('allocationType' in data) || (data.allocationType in ['shared', 'individual'])) &&
+        (!('sharedRuleOverride' in data) || (data.sharedRuleOverride in ['equal', 'by_meal_count', 'custom'])) &&
+        (!('targetMemberId' in data) || (data.targetMemberId is string && data.targetMemberId.size() <= 128)) &&
+        (!('customAllocations' in data) || (data.customAllocations is list && data.customAllocations.size() <= 100 && (data.customAllocations.size() == 0 || data.customAllocations[0] is map))) &&
+        data.approvalStatus in ['pending', 'approved', 'rejected'] &&
+        (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128)) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessNotice(data, messId) {
+      return data.keys().hasAll(['messId', 'title', 'message', 'type', 'isResolved', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'title', 'message', 'type', 'dueDate', 'expiresAt', 'targetMemberId', 'targetMemberName', 'amountDue', 'isResolved', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+        data.type in ['notice', 'announcement', 'meeting', 'reminder', 'market_duty'] &&
+        (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 10)) &&
+        (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 10)) &&
+        (!('targetMemberId' in data) || (data.targetMemberId is string && data.targetMemberId.size() <= 128)) &&
+        (!('targetMemberName' in data) || (data.targetMemberName is string && data.targetMemberName.size() <= 80)) &&
+        (!('amountDue' in data) || (data.amountDue is number && data.amountDue >= 0 && data.amountDue <= 10000000)) &&
+        data.isResolved is bool &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMarketDuty(data, messId) {
+      return data.keys().hasAll(['messId', 'date', 'month', 'assignedMemberId', 'assignedMemberName', 'status', 'notified', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'date', 'month', 'assignedMemberId', 'assignedMemberName', 'status', 'notes', 'notified', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidDateStr(data.date) &&
+        isValidMonthStr(data.month) &&
+        isValidId(data.assignedMemberId) &&
+        data.assignedMemberName is string && data.assignedMemberName.size() >= 1 && data.assignedMemberName.size() <= 80 &&
+        data.status in ['pending', 'completed'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        data.notified is bool &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data, messId) {
+      return data.keys().hasAll(['messId', 'actorUid', 'actorName', 'module', 'action', 'createdAt']) &&
+        data.keys().hasOnly(['messId', 'actorUid', 'actorName', 'module', 'action', 'details', 'createdAt']) &&
+        data.messId == messId &&
+        isValidId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+        data.module is string && data.module.size() >= 1 && data.module.size() <= 40 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 400)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMonthClosure(data, messId, monthId) {
+      return data.keys().hasAll(['messId', 'month', 'isLocked', 'lockedByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'month', 'isLocked', 'lockedByUid', 'notes', 'totalMeals', 'marketExpenses', 'otherExpenses', 'mealRate', 'totalDeposits', 'totalDue', 'totalCredit', 'openingCashBalance', 'closingCashBalance', 'zeroMealOverrideApproved', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidMonthStr(data.month) &&
+        data.month == monthId &&
+        data.isLocked is bool &&
+        isValidId(data.lockedByUid) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        (!('totalMeals' in data) || (data.totalMeals is number && data.totalMeals >= 0)) &&
+        (!('marketExpenses' in data) || (data.marketExpenses is number && data.marketExpenses >= 0)) &&
+        (!('otherExpenses' in data) || (data.otherExpenses is number && data.otherExpenses >= 0)) &&
+        (!('mealRate' in data) || (data.mealRate is number && data.mealRate >= 0)) &&
+        (!('totalDeposits' in data) || (data.totalDeposits is number && data.totalDeposits >= 0)) &&
+        (!('totalDue' in data) || (data.totalDue is number && data.totalDue >= 0)) &&
+        (!('totalCredit' in data) || (data.totalCredit is number && data.totalCredit >= 0)) &&
+        (!('openingCashBalance' in data) || (data.openingCashBalance is number && data.openingCashBalance >= -10000000 && data.openingCashBalance <= 10000000)) &&
+        (!('closingCashBalance' in data) || (data.closingCashBalance is number && data.closingCashBalance >= -10000000 && data.closingCashBalance <= 10000000)) &&
+        (!('zeroMealOverrideApproved' in data) || (data.zeroMealOverrideApproved is bool)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessFeedback(data, messId) {
+      return data.keys().hasAll(['messId', 'authorUid', 'authorName', 'authorRole', 'rating', 'category', 'message', 'status', 'replies', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'authorUid', 'authorMemberId', 'authorName', 'authorRole', 'authorPhotoUrl', 'rating', 'category', 'message', 'status', 'replies', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidId(data.authorUid) &&
+        (!('authorMemberId' in data) || (data.authorMemberId is string && data.authorMemberId.size() <= 128)) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.authorRole in ['admin', 'owner', 'super_admin', 'manager', 'member'] &&
+        (!('authorPhotoUrl' in data) || (data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 24000)) &&
+        data.rating in ['good', 'bad'] &&
+        data.category in ['Food Quality', 'Meal Quantity', 'Cleanliness', 'Bazaar Quality', 'Timing', 'General'] &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+        data.status in ['open', 'resolved'] &&
+        data.replies is list && data.replies.size() <= 50 &&
+        (data.replies.size() == 0 || data.replies[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidManagerRequest(data, messId) {
+      return data.keys().hasAll(['messId', 'applicantUid', 'fullName', 'phone', 'email', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'applicantUid', 'applicantMemberId', 'fullName', 'phone', 'email', 'reason', 'status', 'reviewedByUid', 'reviewNote', 'createdAt', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidId(data.applicantUid) &&
+        (!('applicantMemberId' in data) || (data.applicantMemberId is string && data.applicantMemberId.size() <= 128)) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+        data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('reason' in data) || (data.reason is string && data.reason.size() <= 400)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+        (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Match Rules
+    // -------------------------------------------------------------------------
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /appConfig/adminAuth {
+      allow get: if isVerified() && (
+        isAdmin() ||
+        resource.data.activeAdminUid == request.auth.uid ||
+        resource.data.activeAdminEmail == request.auth.token.email
+      );
+      allow list, delete: if false;
+      allow create, update: if isVerified() &&
+        isAdmin() &&
+        isValidAdminAuthConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+    }
+
+    match /appConfig/defaultMess {
+      allow get: if isVerified();
+      allow list, delete: if false;
+      allow create: if isVerified() &&
+        isValidDefaultMessConfig(incoming()) &&
+        exists(/databases/$(database)/documents/messes/$(incoming().messId)) &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isAdmin() &&
+        isValidDefaultMessConfig(incoming()) &&
+        exists(/databases/$(database)/documents/messes/$(incoming().messId)) &&
+        incoming().updatedAt == request.time;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isVerified() && (isOwner(uid) || isAdmin());
+      allow list: if isVerified() && isAdmin();
+      allow create: if isValidId(uid) && isVerified() && isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(uid) && isVerified() && isAdmin() && uid != request.auth.uid;
+    }
+
+    match /messCodes/{code} {
+      allow get: if isValidId(code) && isVerified();
+      allow create: if isValidId(code) && isVerified() &&
+        incoming().keys().hasAll(['messId', 'messCode', 'ownerUid', 'defaultFixedCharge']) &&
+        incoming().keys().hasOnly(['messId', 'messCode', 'ownerUid', 'defaultFixedCharge']) &&
+        incoming().ownerUid == request.auth.uid &&
+        isValidId(incoming().messId);
+      allow update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin());
+      allow list: if isVerified() && isAdmin();
+      allow create: if isValidId(userId) && isVerified() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        (!('accountStatus' in incoming()) || incoming().accountStatus == 'active') &&
+        (
+          (isOwner(userId) && (incoming().role == 'member' || isInitialAdminBootstrap())) ||
+          isAdmin()
+        ) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerified() && isValidUserProfile(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().role == existing().role &&
+          (!('accountStatus' in incoming()) || incoming().accountStatus == existing().accountStatus) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'messId', 'memberId', 'photoUrl', 'language', 'setupComplete', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isVerified() && (isOwner(userId) || isAdmin());
+        allow create, update: if isValidId(userId) && isValidId(docId) && isVerified() &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().uid == userId &&
+          incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    match /messes/{messId} {
+      allow get: if isValidId(messId) && isVerified() && (isMessMember(messId) || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(messId) && isVerified() &&
+        isValidMessWorkspace(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(messId) && isVerified() &&
+        isValidMessWorkspace(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (isMessAdmin(messId) || isAdmin()) &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'currency', 'expenseAllocationRule', 'defaultFixedCharge', 'openingCashBalance', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+
+      match /access/{uid} {
+        allow get: if isValidId(messId) && isValidId(uid) && isVerified() && (isOwner(uid) || isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(uid) && isVerified() &&
+          isValidMessAccess(incoming(), messId) &&
+          exists(/databases/$(database)/documents/messes/$(messId)) &&
+          incoming().uid == uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            (isOwner(uid) && incoming().role == 'admin' && get(/databases/$(database)/documents/messes/$(messId)).data.ownerUid == request.auth.uid && isAdmin()) ||
+            (isOwner(uid) && incoming().role == 'member') ||
+            isMessAdmin(messId) ||
+            isAdmin()
+          );
+        allow update: if isValidId(messId) && isValidId(uid) && isVerified() &&
+          isValidMessAccess(incoming(), messId) &&
+          incoming().uid == existing().uid &&
+          incoming().messId == existing().messId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isMessAdmin(messId) || isAdmin()) ||
+            (isOwner(uid) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'memberId', 'updatedAt']))
+          );
+        allow delete: if isValidId(messId) && isValidId(uid) && isVerified() && (isMessAdmin(messId) || isAdmin()) && uid != get(/databases/$(database)/documents/messes/$(messId)).data.ownerUid;
+      }
+
+      match /members/{memberId} {
+        allow get: if isValidId(messId) && isValidId(memberId) && isVerified() && (isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(memberId) && isVerified() &&
+          isValidMessMember(incoming(), messId) &&
+          exists(/databases/$(database)/documents/messes/$(messId)) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            isMessAdmin(messId) ||
+            isAdmin() ||
+            get(/databases/$(database)/documents/messes/$(messId)).data.ownerUid == request.auth.uid ||
+            (incoming().linkedUid == request.auth.uid && incoming().role == 'member')
+          );
+        allow update: if isValidId(messId) && isValidId(memberId) && isVerified() &&
+          isValidMessMember(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isMessAdmin(messId) ||
+            isAdmin() ||
+            (existing().linkedUid == request.auth.uid && incoming().role == existing().role && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoUrl', 'updatedAt']))
+          );
+        allow delete: if false;
+
+        match /private/{docId} {
+          allow get: if isValidId(messId) && isValidId(memberId) && isValidId(docId) && isVerified() && (
+            isMessAdmin(messId) ||
+            isAdmin() ||
+            get(/databases/$(database)/documents/messes/$(messId)/members/$(memberId)).data.linkedUid == request.auth.uid
+          );
+          allow create, update: if isValidId(messId) && isValidId(memberId) && isValidId(docId) && isVerified() &&
+            isValidMemberPrivateContact(incoming(), messId, memberId) &&
+            exists(/databases/$(database)/documents/messes/$(messId)/members/$(memberId)) &&
+            incoming().updatedAt == request.time &&
+            (
+              isMessAdmin(messId) ||
+              isAdmin() ||
+              get(/databases/$(database)/documents/messes/$(messId)/members/$(memberId)).data.linkedUid == request.auth.uid ||
+              get(/databases/$(database)/documents/messes/$(messId)).data.ownerUid == request.auth.uid
+            );
+          allow delete: if false;
+        }
+      }
+
+      match /meals/{mealId} {
+        allow get: if isValidId(messId) && isValidId(mealId) && isVerified() && (isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(mealId) && isVerified() &&
+          isValidMealEntry(incoming(), messId) &&
+          exists(/databases/$(database)/documents/messes/$(messId)/members/$(incoming().memberId)) &&
+          incoming().enteredByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isMessAdmin(messId) || isAdmin());
+        allow update: if isValidId(messId) && isValidId(mealId) && isVerified() &&
+          isValidMealEntry(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().memberId == existing().memberId &&
+          incoming().date == existing().date &&
+          incoming().month == existing().month &&
+          incoming().enteredByUid == existing().enteredByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isMessAdmin(messId) || isAdmin());
+        allow delete: if isValidId(messId) && isValidId(mealId) && isVerified() && (
+          isMessAdmin(messId) || isAdmin()
+        );
+      }
+
+      match /marketPurchases/{purchaseId} {
+        allow get: if isValidId(messId) && isValidId(purchaseId) && isVerified() && (isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(purchaseId) && isVerified() &&
+          isValidMarketPurchase(incoming(), messId) &&
+          exists(/databases/$(database)/documents/messes/$(messId)/members/$(incoming().purchasedByMemberId)) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isMessAdmin(messId) || isAdmin());
+        allow update: if isValidId(messId) && isValidId(purchaseId) && isVerified() &&
+          isValidMarketPurchase(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isMessAdmin(messId) || isAdmin());
+        allow delete: if isValidId(messId) && isValidId(purchaseId) && isVerified() && (
+          isMessAdmin(messId) || isAdmin()
+        );
+      }
+
+      match /deposits/{depositId} {
+        allow get: if isValidId(messId) && isValidId(depositId) && isVerified() && (isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(depositId) && isVerified() &&
+          isValidDepositRecord(incoming(), messId) &&
+          exists(/databases/$(database)/documents/messes/$(messId)/members/$(incoming().memberId)) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isMessAdmin(messId) || isAdmin());
+        allow update: if isValidId(messId) && isValidId(depositId) && isVerified() &&
+          isValidDepositRecord(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isMessAdmin(messId) || isAdmin());
+        allow delete: if isValidId(messId) && isValidId(depositId) && isVerified() && (isMessAdmin(messId) || isAdmin());
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(messId) && isValidId(expenseId) && isVerified() && (isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(expenseId) && isVerified() &&
+          isValidSharedExpense(incoming(), messId) &&
+          exists(/databases/$(database)/documents/messes/$(messId)/members/$(incoming().paidByMemberId)) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            isMessAdmin(messId) ||
+            isAdmin() ||
+            (isMessMember(messId) && incoming().approvalStatus == 'pending' && !isMonthLocked(messId, incoming().month))
+          );
+        allow update: if isValidId(messId) && isValidId(expenseId) && isVerified() &&
+          isValidSharedExpense(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isMessAdmin(messId) || isAdmin());
+        allow delete: if isValidId(messId) && isValidId(expenseId) && isVerified() && (isMessAdmin(messId) || isAdmin());
+      }
+
+      match /notices/{noticeId} {
+        allow get: if isValidId(messId) && isValidId(noticeId) && isVerified() && (isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(noticeId) && isVerified() &&
+          isValidMessNotice(incoming(), messId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isMessManager(messId) || isAdmin());
+        allow update: if isValidId(messId) && isValidId(noticeId) && isVerified() &&
+          isValidMessNotice(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isMessManager(messId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'type', 'dueDate', 'expiresAt', 'targetMemberId', 'targetMemberName', 'amountDue', 'isResolved', 'updatedAt']);
+        allow delete: if isValidId(messId) && isValidId(noticeId) && isVerified() && (isMessManager(messId) || isAdmin());
+      }
+
+      match /marketDuties/{dutyId} {
+        allow get: if isValidId(messId) && isValidId(dutyId) && isVerified() && (isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(dutyId) && isVerified() &&
+          isValidMarketDuty(incoming(), messId) &&
+          exists(/databases/$(database)/documents/messes/$(messId)/members/$(incoming().assignedMemberId)) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isMessAdmin(messId) || isAdmin());
+        allow update: if isValidId(messId) && isValidId(dutyId) && isVerified() &&
+          isValidMarketDuty(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isMessAdmin(messId) || isAdmin()) ||
+            (isMessMember(messId) && get(/databases/$(database)/documents/messes/$(messId)/members/$(existing().assignedMemberId)).data.linkedUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          );
+        allow delete: if isValidId(messId) && isValidId(dutyId) && isVerified() && (isMessAdmin(messId) || isAdmin());
+      }
+
+      match /activityLogs/{logId} {
+        allow get: if isValidId(messId) && isValidId(logId) && isVerified() && (isMessAdmin(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && (isMessAdmin(messId) || isAdmin());
+        allow create: if isValidId(messId) && isValidId(logId) && isVerified() &&
+          isValidActivityLog(incoming(), messId) &&
+          isMessMember(messId) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /monthClosures/{monthId} {
+        allow get: if isValidId(messId) && isValidId(monthId) && isVerified() && (isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(monthId) && isVerified() &&
+          isValidMonthClosure(incoming(), messId, monthId) &&
+          (isMessAdmin(messId) || isAdmin()) &&
+          incoming().lockedByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(messId) && isValidId(monthId) && isVerified() &&
+          isValidMonthClosure(incoming(), messId, monthId) &&
+          (isMessAdmin(messId) || isAdmin()) &&
+          incoming().messId == existing().messId &&
+          incoming().month == existing().month &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().lockedByUid == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isLocked', 'lockedByUid', 'notes', 'totalMeals', 'marketExpenses', 'otherExpenses', 'mealRate', 'totalDeposits', 'totalDue', 'totalCredit', 'openingCashBalance', 'closingCashBalance', 'zeroMealOverrideApproved', 'updatedAt']);
+        allow delete: if isValidId(messId) && isValidId(monthId) && isVerified() && (isMessAdmin(messId) || isAdmin());
+      }
+
+      match /feedback/{feedbackId} {
+        allow get: if isValidId(messId) && isValidId(feedbackId) && isVerified() && (isMessMember(messId) || isAdmin());
+        allow list: if isVerified() && resource.data.messId == messId && isMessMember(messId);
+        allow create: if isValidId(messId) && isValidId(feedbackId) && isVerified() &&
+          isMessMember(messId) &&
+          isValidMessFeedback(incoming(), messId) &&
+          incoming().authorUid == request.auth.uid &&
+          incoming().status == 'open' &&
+          incoming().replies.size() == 0 &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(messId) && isValidId(feedbackId) && isVerified() &&
+          isMessMember(messId) &&
+          isValidMessFeedback(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().authorUid == existing().authorUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            ((isMessAdmin(messId) || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['replies', 'status', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['replies', 'updatedAt']) && incoming().replies.size() >= existing().replies.size())
+          );
+        allow delete: if isValidId(messId) && isValidId(feedbackId) && isVerified() && (
+          isMessAdmin(messId) ||
+          isAdmin() ||
+          existing().authorUid == request.auth.uid
+        );
+      }
+
+      match /managerRequests/{requestId} {
+        allow get: if isValidId(messId) && isValidId(requestId) && isVerified() && (
+          isMessAdmin(messId) ||
+          isAdmin() ||
+          (isMessMember(messId) && resource.data.applicantUid == request.auth.uid)
+        );
+        allow list: if isVerified() && resource.data.messId == messId && (
+          isMessAdmin(messId) ||
+          isAdmin() ||
+          (isMessMember(messId) && resource.data.applicantUid == request.auth.uid)
+        );
+        allow create: if isValidId(messId) && isValidId(requestId) && isVerified() &&
+          isMessMember(messId) &&
+          isValidManagerRequest(incoming(), messId) &&
+          incoming().applicantUid == request.auth.uid &&
+          incoming().status == 'pending' &&
+          !('reviewedByUid' in incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(messId) && isValidId(requestId) && isVerified() &&
+          isValidManagerRequest(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().applicantUid == existing().applicantUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (
+              (isMessAdmin(messId) || isAdmin()) &&
+              incoming().status in ['approved', 'rejected'] &&
+              incoming().reviewedByUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewNote', 'updatedAt'])
+            ) ||
+            (
+              isMessMember(messId) &&
+              existing().applicantUid == request.auth.uid &&
+              existing().status == 'pending' &&
+              incoming().status == 'pending' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'reason', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(messId) && isValidId(requestId) && isVerified() && (
+          isMessAdmin(messId) ||
+          isAdmin() ||
+          (existing().applicantUid == request.auth.uid && existing().status == 'pending')
+        );
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "MessMate",
+  "description": "Complete mess management platform for daily meals, bazaar expenses, member deposits, monthly meal rate calculation, and individual account statements.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

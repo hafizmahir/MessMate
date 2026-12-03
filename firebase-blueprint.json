@@ -1,0 +1,512 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "System administrator registry document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public/workspace user profile without sensitive PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "manager", "member"] },
+        "accountStatus": { "type": "string", "enum": ["active", "inactive", "suspended"] },
+        "messId": { "type": "string", "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "photoUrl": { "type": "string", "maxLength": 24000 },
+        "language": { "type": "string", "enum": ["en", "bn"] },
+        "setupComplete": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "setupComplete", "createdAt", "updatedAt"]
+    },
+    "AppAdminAuthConfig": {
+      "title": "AppAdminAuthConfig",
+      "description": "Active system admin email and UID pointer so rotated admin credentials immediately invalidate prior admin credentials.",
+      "type": "object",
+      "properties": {
+        "activeAdminEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "activeAdminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["activeAdminEmail", "activeAdminUid", "updatedAt"]
+    },
+    "AppDefaultMessConfig": {
+      "title": "AppDefaultMessConfig",
+      "description": "Primary MessMate workspace pointer used to attach registered users directly without workspace onboarding.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "messCode": { "type": "string", "maxLength": 24 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "messName", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 240 },
+        "emergencyContact": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "MessWorkspace": {
+      "title": "MessWorkspace",
+      "description": "Root mess workspace configuration and settings.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 240 },
+        "messCode": { "type": "string", "maxLength": 24 },
+        "currency": { "type": "string", "enum": ["BDT", "USD", "INR"] },
+        "expenseAllocationRule": { "type": "string", "enum": ["equal", "by_meal_count"] },
+        "defaultFixedCharge": { "type": "number" },
+        "openingCashBalance": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "currency", "expenseAllocationRule", "defaultFixedCharge", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "MessAccess": {
+      "title": "MessAccess",
+      "description": "Authoritative RBAC membership entry inside a mess workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["admin", "manager", "member"] },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "messId", "role", "displayName", "createdAt", "updatedAt"]
+    },
+    "MessMember": {
+      "title": "MessMember",
+      "description": "Non-PII member directory and billing configuration inside a mess.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "role": { "type": "string", "enum": ["admin", "manager", "member"] },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "joiningDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "leavingDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "monthlyFixedCharge": { "type": "number" },
+        "previousBalance": { "type": "number" },
+        "otherIndividualCharges": { "type": "number" },
+        "photoUrl": { "type": "string", "maxLength": 24000 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "messId",
+        "memberCode",
+        "fullName",
+        "status",
+        "role",
+        "joiningDate",
+        "monthlyFixedCharge",
+        "previousBalance",
+        "otherIndividualCharges",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberPrivateContact": {
+      "title": "MemberPrivateContact",
+      "description": "Isolated PII contact information for a mess member.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 240 },
+        "emergencyContact": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "memberId", "phone", "updatedAt"]
+    },
+    "MealEntry": {
+      "title": "MealEntry",
+      "description": "Daily meal record for a member supporting decimal quantities.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "month": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "breakfast": { "type": "number" },
+        "lunch": { "type": "number" },
+        "dinner": { "type": "number" },
+        "guest": { "type": "number" },
+        "totalMeals": { "type": "number" },
+        "isLocked": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "enteredByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "messId",
+        "date",
+        "month",
+        "memberId",
+        "memberName",
+        "breakfast",
+        "lunch",
+        "dinner",
+        "guest",
+        "totalMeals",
+        "isLocked",
+        "enteredByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarketPurchase": {
+      "title": "MarketPurchase",
+      "description": "Daily bazaar/market purchase record.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "month": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Rice", "Vegetables", "Fish", "Meat", "Eggs", "Oil", "Spices", "Grocery", "Fruits", "Other"] },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "unitPrice": { "type": "number" },
+        "totalPrice": { "type": "number" },
+        "purchasedByMemberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "purchasedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Bank Transfer", "Mess Fund", "Other"] },
+        "receiptRef": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "messId",
+        "date",
+        "month",
+        "productName",
+        "category",
+        "quantity",
+        "unit",
+        "unitPrice",
+        "totalPrice",
+        "purchasedByMemberId",
+        "purchasedByName",
+        "paymentMethod",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DepositRecord": {
+      "title": "DepositRecord",
+      "description": "Member deposit payment and receipt record.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "month": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "bKash", "Nagad", "Bank Transfer", "Other"] },
+        "transactionRef": { "type": "string", "maxLength": 80 },
+        "receivedBy": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "receiptNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "messId",
+        "date",
+        "month",
+        "memberId",
+        "memberName",
+        "amount",
+        "paymentMethod",
+        "receivedBy",
+        "receiptNumber",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedExpense": {
+      "title": "SharedExpense",
+      "description": "Non-market shared utility or operational expense.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "month": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "category": { "type": "string", "enum": ["Electricity", "Gas", "Water", "Internet", "Rent", "Cleaning", "Maintenance", "Household Items", "Staff Payments", "Other"] },
+        "amount": { "type": "number" },
+        "paidByMemberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paidByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "receiptRef": { "type": "string", "maxLength": 300 },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "allocationType": { "type": "string", "enum": ["shared", "individual"] },
+        "sharedRuleOverride": { "type": "string", "enum": ["equal", "by_meal_count", "custom"] },
+        "targetMemberId": { "type": "string", "maxLength": 128 },
+        "customAllocations": { "type": "array" },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "messId",
+        "date",
+        "month",
+        "category",
+        "amount",
+        "paidByMemberId",
+        "paidByName",
+        "description",
+        "approvalStatus",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MessNotice": {
+      "title": "MessNotice",
+      "description": "Mess announcement, meeting alert, payment reminder, or market duty notification with optional expiry.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "type": { "type": "string", "enum": ["notice", "announcement", "meeting", "reminder", "market_duty"] },
+        "dueDate": { "type": "string", "maxLength": 10 },
+        "expiresAt": { "type": "string", "maxLength": 10 },
+        "targetMemberId": { "type": "string", "maxLength": 128 },
+        "targetMemberName": { "type": "string", "maxLength": 80 },
+        "amountDue": { "type": "number" },
+        "isResolved": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "title", "message", "type", "isResolved", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "MarketDuty": {
+      "title": "MarketDuty",
+      "description": "Assigned bazaar/market duty schedule entry.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "month": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "assignedMemberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedMemberName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "completed"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "notified": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "date", "month", "assignedMemberId", "assignedMemberName", "status", "notified", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable audit log entry of workspace actions.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "module": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "actorUid", "actorName", "module", "action", "createdAt"]
+    },
+    "MonthClosure": {
+      "title": "MonthClosure",
+      "description": "Locks a billing month against unauthorized edits and stores closing snapshot.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "month": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "isLocked": { "type": "boolean" },
+        "lockedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "totalMeals": { "type": "number" },
+        "marketExpenses": { "type": "number" },
+        "otherExpenses": { "type": "number" },
+        "mealRate": { "type": "number" },
+        "totalDeposits": { "type": "number" },
+        "totalDue": { "type": "number" },
+        "totalCredit": { "type": "number" },
+        "openingCashBalance": { "type": "number" },
+        "closingCashBalance": { "type": "number" },
+        "zeroMealOverrideApproved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "month", "isLocked", "lockedByUid", "createdAt", "updatedAt"]
+    },
+    "MessFeedback": {
+      "title": "MessFeedback",
+      "description": "Member food/dining review (good/bad) and feedback chat thread with mess managers.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorMemberId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorRole": { "type": "string", "enum": ["admin", "owner", "super_admin", "manager", "member"] },
+        "authorPhotoUrl": { "type": "string", "maxLength": 24000 },
+        "rating": { "type": "string", "enum": ["good", "bad"] },
+        "category": { "type": "string", "enum": ["Food Quality", "Meal Quantity", "Cleanliness", "Bazaar Quality", "Timing", "General"] },
+        "message": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "replies": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "authorUid", "authorName", "authorRole", "rating", "category", "message", "status", "replies", "createdAt", "updatedAt"]
+    },
+    "ManagerRequest": {
+      "title": "ManagerRequest",
+      "description": "Member application to become a Mess Manager requiring Admin/Owner approval.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantMemberId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "applicantUid", "fullName", "phone", "email", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/appConfig/adminAuth": {
+      "schema": { "$ref": "#/entities/AppAdminAuthConfig" },
+      "description": "Active admin credential pointer."
+    },
+    "/appConfig/defaultMess": {
+      "schema": { "$ref": "#/entities/AppDefaultMessConfig" },
+      "description": "Primary default Mess workspace pointer."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "System admin allowlist."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User workspace profile."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII for user profile."
+    },
+    "/messes/{messId}": {
+      "schema": { "$ref": "#/entities/MessWorkspace" },
+      "description": "Mess workspace configuration."
+    },
+    "/messes/{messId}/access/{uid}": {
+      "schema": { "$ref": "#/entities/MessAccess" },
+      "description": "Authoritative role and membership record."
+    },
+    "/messes/{messId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MessMember" },
+      "description": "Mess member directory and financial configuration."
+    },
+    "/messes/{messId}/members/{memberId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/MemberPrivateContact" },
+      "description": "Isolated PII for mess member."
+    },
+    "/messes/{messId}/meals/{mealId}": {
+      "schema": { "$ref": "#/entities/MealEntry" },
+      "description": "Daily meal entries."
+    },
+    "/messes/{messId}/marketPurchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/MarketPurchase" },
+      "description": "Daily bazaar and market purchases."
+    },
+    "/messes/{messId}/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/DepositRecord" },
+      "description": "Member deposit transactions."
+    },
+    "/messes/{messId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/SharedExpense" },
+      "description": "Non-market shared utility and operational expenses."
+    },
+    "/messes/{messId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/MessNotice" },
+      "description": "Notices, announcements, meetings, and payment reminders."
+    },
+    "/messes/{messId}/marketDuties/{dutyId}": {
+      "schema": { "$ref": "#/entities/MarketDuty" },
+      "description": "Bazaar/market duty assignments and calendar."
+    },
+    "/messes/{messId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Audit log of workspace activities."
+    },
+    "/messes/{messId}/monthClosures/{monthId}": {
+      "schema": { "$ref": "#/entities/MonthClosure" },
+      "description": "Monthly lock state and closing financial snapshot."
+    },
+    "/messes/{messId}/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/MessFeedback" },
+      "description": "Member food/mess reviews (good/bad) and feedback chat threads with the mess manager."
+    },
+    "/messes/{messId}/managerRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ManagerRequest" },
+      "description": "Member applications to become Mess Manager, approved only by Admin/Owner."
+    }
+  }
+}
